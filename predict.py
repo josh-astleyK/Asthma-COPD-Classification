@@ -2,7 +2,7 @@
 
 One scan:      python predict.py --input scan.nii.gz
 A folder:      python predict.py --input my_scans/
-With maps:     python predict.py --input my_scans/ --maps maps/
+With maps:     python predict.py --input my_scans/ --maps maps/      (also reports sphericity scores)
 
 The preprocessing matches the test transforms used for the paper.
 """
@@ -16,6 +16,7 @@ import numpy as np
 import torch
 from monai.networks.nets import ViT
 from monai.visualize import OcclusionSensitivity
+from scipy import ndimage
 
 CLASSES = ("COPD", "asthma")                 # order of the network outputs
 INPUT_SIZE = (128, 128, 32)
@@ -66,6 +67,30 @@ def to_scan_space(volume, oriented_shape, scan_shape):
     return np.ascontiguousarray(np.rot90(flipped, k=1, axes=(0, 1)))
 
 
+def sphericity_scores(values):
+    """Sphericity of the largest region, and mean of the three largest, in an occlusion map (network space).
+
+    Regions are the 10% of voxels with the highest map values after 3 x 3 x 3 closing and opening, using
+    face-connected components of at least 5 voxels. Surface area is the number of voxels on a region's boundary.
+    """
+    mask = values >= np.percentile(values, 90)
+    cube = np.ones((3, 3, 3))
+    mask = ndimage.binary_opening(ndimage.binary_closing(mask, structure=cube), structure=cube)
+    labels, _ = ndimage.label(mask)
+    sizes = np.bincount(labels.ravel())[1:]
+    scores = []
+    for index in np.argsort(sizes)[::-1][:3]:
+        if sizes[index] < 5:
+            continue
+        region = labels == index + 1
+        surface = np.count_nonzero(region & ~ndimage.binary_erosion(region))
+        sphericity = (36 * np.pi * float(sizes[index]) ** 2) ** (1 / 3) / surface
+        scores.append(float(min(sphericity, 1.0)))
+    if not scores:
+        return 0.0, 0.0
+    return scores[0], float(np.mean(scores))
+
+
 def find_scans(path):
     if path.is_file():
         return [path]
@@ -106,14 +131,19 @@ def main():
                 probabilities = torch.softmax(model(x), dim=1)[0].cpu().numpy()
             predicted = int(probabilities.argmax())
             print(f"  {CLASSES[predicted]}  (asthma {probabilities[1]:.1%}, COPD {probabilities[0]:.1%})")
-            rows.append({"file": scan.name, "prediction": CLASSES[predicted],
-                         "probability_asthma": round(float(probabilities[1]), 4),
-                         "probability_copd": round(float(probabilities[0]), 4)})
+            row = {"file": scan.name, "prediction": CLASSES[predicted],
+                   "probability_asthma": round(float(probabilities[1]), 4),
+                   "probability_copd": round(float(probabilities[0]), 4)}
+            rows.append(row)                      # keep the classification even if the map step fails
             if args.maps:
                 print("  computing occlusion sensitivity map ...")
                 with torch.no_grad():
                     occ_map, _ = occlusion(x)
-                values = to_scan_space(occ_map[0, predicted].cpu().float(), oriented_shape, source.shape[:3])
+                network_map = occ_map[0, predicted].cpu().float()
+                largest, top3 = sphericity_scores(network_map.numpy())
+                row.update({"sphericity_largest": round(largest, 4), "sphericity_mean_top3": round(top3, 4)})
+                print(f"  sphericity: largest region {largest:.3f}, mean of three largest {top3:.3f}")
+                values = to_scan_space(network_map, oriented_shape, source.shape[:3])
                 args.maps.mkdir(parents=True, exist_ok=True)
                 out = args.maps / (scan.name.split(".nii")[0] + "_occlusion.nii.gz")
                 nib.save(nib.Nifti1Image(values.astype(np.float32), source.affine), out)
@@ -125,7 +155,7 @@ def main():
     if rows:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with open(args.output, "w", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer = csv.DictWriter(handle, fieldnames=list(dict.fromkeys(key for row in rows for key in row)))
             writer.writeheader()
             writer.writerows(rows)
         print(f"Saved {len(rows)} result(s) to {args.output}")
