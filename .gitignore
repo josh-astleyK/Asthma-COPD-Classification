@@ -1,0 +1,15 @@
+*.py[cod]
+__pycache__/
+.env
+.venv
+venv/
+.DS_Store
+.idea/
+.vscode/
+*.swp
+# never commit imaging data or results
+*.nii
+*.nii.gz
+*.dcm
+predictions.csv
+maps/
