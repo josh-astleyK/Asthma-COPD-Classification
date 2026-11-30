@@ -71,6 +71,11 @@ counted in boundary voxels.
 
 Maps are slow to compute without a GPU (several minutes per scan) and can need about 17 GB of memory.
 
+## Testing
+
+Installation and inference were tested on Linux and macOS (CPU) using synthetic images. Classification was also tested
+on the study's held-out test set.
+
 ## Intended use
 
 Research use only. This is not a medical device and must not be used for clinical decision-making.
