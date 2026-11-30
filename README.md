@@ -58,8 +58,7 @@ python predict.py --input path/to/folder --maps maps
 For each scan this saves a map on the same voxel grid as the input, so the two can be overlaid. Each value is the
 network's score for the predicted class when that region is hidden: **lower values mark regions that mattered more**.
 
-With `--maps`, `predictions.csv` also gets two sphericity scores for each scan (0 to 1, where 1 is most sphere-like),
-calculated in the same way as the study's recorded results:
+With `--maps`, `predictions.csv` also gets two sphericity scores for each scan (0 to 1, where 1 is most sphere-like):
 
 | Column | Meaning |
 |---|---|
@@ -70,8 +69,7 @@ The regions are the 10% of voxels with the **highest** map values (where hiding 
 score highest), measured on the 128 x 128 x 32 network grid after 3 x 3 x 3 closing and opening, with surface area
 counted in boundary voxels.
 
-This is slow without a GPU: in CPU tests it took about 5 to 9 minutes per scan and needed up to about
-17 GB of memory.
+Maps are slow to compute without a GPU (several minutes per scan) and can need about 17 GB of memory.
 
 ## Intended use
 
